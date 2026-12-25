@@ -1,0 +1,9 @@
+# Changelog
+
+## 1.0.0
+
+- First release.
+- Scanner (`npx @elberpg/ex-native-setup`): which library adds each native permission, missing iOS texts, libraries your code does not import, background audio and Google Play forms. In English and Spanish, with `--json` and `--strict`.
+- Config plugin: `backgroundAudio`, `blockAudioCapture`, `removePermissions` and `permissionTexts`.
+- One-line scan during `expo prebuild`.
+- Expo SDK 54 or newer.
