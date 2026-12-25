@@ -21,7 +21,8 @@ describe('comando', { concurrency: 3 }, () => {
     assert.equal(run(review, '--strict').status, 1);
     assert.ok(JSON.parse(run(review, '--json').stdout).permissions.length > 0);
     assert.match(run(review, '--lang', 'es').stdout, /Permisos nativos/);
-    assert.match(run(review, '--lang', 'en').stdout, /Native permissions/);
+    const spanish = { encoding: 'utf8', env: { ...process.env, LC_ALL: 'es_MX.UTF-8', LANG: 'es_MX.UTF-8' } };
+    assert.match(spawnSync(process.execPath, [cli, review], spanish).stdout, /Native permissions/, 'inglés aunque el sistema esté en español');
 
     const broken = createApp('cli-error', { libraries: { 'cam-a': CAMERA } });
     assert.equal(run(broken).status, 1);

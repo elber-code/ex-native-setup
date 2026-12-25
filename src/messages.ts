@@ -3,11 +3,6 @@ import { SELF, type Issue } from './scan/scan';
 
 export type Lang = 'en' | 'es';
 
-export function detectLang(): Lang {
-  const locale = process.env.LC_ALL || process.env.LC_MESSAGES || Intl.DateTimeFormat().resolvedOptions().locale;
-  return locale.toLowerCase().startsWith('es') ? 'es' : 'en';
-}
-
 /** Names of the libraries stay as they are; only Expo's template is translated. */
 export function sourceLabel(name: string, lang: Lang): string {
   if (name === SELF) return 'permissionTexts';

@@ -51,7 +51,7 @@ It explains each one and gives you options to start from:
 |---|---|
 | `--json` | The result as JSON |
 | `--strict` | Also fail when there is something to review |
-| `--lang en\|es` | Language of the report (your system language by default) |
+| `--lang en\|es` | Language of the report (English by default) |
 
 Exit code: `0` fine, `1` problems found, `2` the project could not be read. Use it in CI to notice when a new library brings a permission:
 

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { styleText } from 'node:util';
 import { CATALOG, shortName } from './catalog';
-import { TEXT, describeIssue, detectLang, list, quote, sourceLabel, type Lang } from './messages';
+import { TEXT, describeIssue, list, quote, sourceLabel, type Lang } from './messages';
 import { isDefaultText, scanProject, suggestOptions, type Issue, type PermissionReport, type ScanResult } from './scan/scan';
 
 type Style = Parameters<typeof styleText>[0];
@@ -65,7 +65,7 @@ function textLines(result: ScanResult, lang: Lang, color: boolean, width: number
 }
 
 export function formatReport(result: ScanResult, options: { lang?: Lang; color?: boolean; width?: number } = {}): string {
-  const { lang = detectLang(), color = false, width = 88 } = options;
+  const { lang = 'en', color = false, width = 88 } = options;
   const text = TEXT[lang];
   const lines: string[] = ['', `  ${paint('bold', text.title, color)}  ${paint('dim', path.basename(result.projectRoot), color)}`, ''];
 
@@ -128,7 +128,7 @@ export async function printPrebuildSummary(projectRoot: string): Promise<void> {
     const count = (level: Issue['level']) => result.issues.filter(issue => issue.level === level).length;
     const errors = count('error');
     const warnings = count('warning');
-    const text = TEXT[detectLang()];
+    const text = TEXT.en;
     if (errors + warnings === 0) console.log(`\nex-native-setup: ${text.clean}`);
     else console.log(`\nex-native-setup: ${text.summary(errors, warnings)}. ${text.more}`);
   } catch (error) {

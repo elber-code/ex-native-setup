@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { detectLang, type Lang } from './messages';
+import type { Lang } from './messages';
 import { formatReport } from './report';
 import { scanProject } from './scan/scan';
 
@@ -12,7 +12,7 @@ const HELP = `
 
   --json         Print the result as JSON
   --strict       Exit with an error if there is something to review too
-  --lang en|es   Language of the report (your system language by default)
+  --lang en|es   Language of the report (English by default)
   --help         Show this help
 `;
 
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
   } else {
     const color = !process.env.NO_COLOR && (process.stdout.isTTY || Boolean(process.env.FORCE_COLOR));
     const width = Math.min(process.stdout.columns || 88, 100);
-    console.log(formatReport(result, { lang: (values.lang as Lang | undefined) ?? detectLang(), color, width }));
+    console.log(formatReport(result, { lang: values.lang as Lang | undefined, color, width }));
   }
 
   const failing = values.strict ? ['error', 'warning'] : ['error'];

@@ -29,6 +29,8 @@ Funciona en cualquier proyecto de Expo, incluso sin instalar el paquete:
 npx @elberpg/ex-native-setup
 ```
 
+El reporte sale en inglés. Para verlo en español, como en estas capturas, agrega `--lang es`.
+
 Solo lee, no cambia ningún archivo. Revisa tu `app.json`, el config plugin de cada librería (los ejecuta en memoria para ver qué agregan) y el código nativo de `node_modules`. Te dice:
 
 - **Qué librerías agregan cada permiso.** Es común que varias agreguen el mismo: el micrófono llega por `expo-audio`, `expo-camera` y `expo-image-picker`, aunque nunca grabes.
@@ -51,7 +53,7 @@ Te explica cada punto y te da opciones para empezar:
 |---|---|
 | `--json` | El resultado en JSON |
 | `--strict` | También falla cuando hay algo por revisar |
-| `--lang en\|es` | Idioma del reporte (por defecto, el de tu sistema) |
+| `--lang en\|es` | Idioma del reporte (por defecto, inglés) |
 
 Código de salida: `0` bien, `1` hay problemas, `2` no se pudo leer el proyecto. Úsalo en CI para enterarte cuando una librería nueva trae un permiso:
 
