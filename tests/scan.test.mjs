@@ -3,7 +3,9 @@ import { createRequire } from 'node:module';
 import { after, describe, test } from 'node:test';
 import { CAMERA, RECORDER, SELF, createApp, find, issues, removeApps, writeIn } from './helpers.mjs';
 
-const { scanProject, suggestOptions } = createRequire(import.meta.url)('../lib/index.js');
+const { formatReport, scanProject, suggestOptions } = createRequire(import.meta.url)('../lib/index.js');
+
+const DEFAULT_TEXT = CAMERA.plugin.ios.NSCameraUsageDescription;
 
 after(removeApps);
 
@@ -46,7 +48,7 @@ describe('escaneo', { concurrency: 4 }, () => {
     const plugins = [[SELF, { permissionTexts: { location: 'Para mostrarte tiendas cercanas' } }]];
     const after = await scanProject(createApp('swift-fixed', { libraries, expo: { plugins } }));
     assert.deepEqual(issues(after, 'ios-text-missing'), []);
-    assert.equal(find(after, 'location').iosText, 'Para mostrarte tiendas cercanas');
+    assert.equal(find(after, 'location').iosTexts[0].text, 'Para mostrarte tiendas cercanas');
   });
 
   test('un texto propio cuenta como permiso revisado', async () => {
@@ -68,6 +70,80 @@ describe('escaneo', { concurrency: 4 }, () => {
     const suggestion = suggestOptions(result);
     assert.ok(suggestion.removePermissions.includes('microphone'));
     assert.ok('camera' in suggestion.permissionTexts);
+  });
+
+  test('dice qué texto queda, quién lo puso, a cuáles reemplaza y sus traducciones', async () => {
+    const plugins = ['cam-a', 'cam-b', [SELF, { permissionTexts: { camera: 'Para tu foto' } }]];
+    const root = createApp('texts', {
+      expo: { plugins, locales: { en: './en.json', fr: { ios: { NSCameraUsageDescription: 'Pour ta photo' } }, de: './nada.json' } },
+      libraries: { 'cam-a': CAMERA, 'cam-b': CAMERA },
+    });
+    writeIn(root, 'en.json', { NSCameraUsageDescription: 'For your photo' });
+    const result = await scanProject(root);
+    assert.deepEqual(find(result, 'camera').iosTexts, [{
+      keys: ['NSCameraUsageDescription'],
+      text: 'Para tu foto',
+      from: [SELF],
+      replaced: [{ text: DEFAULT_TEXT, from: ['cam-a', 'cam-b'] }],
+      translations: { en: 'For your photo', fr: 'Pour ta photo' },
+    }]);
+    assert.deepEqual(issues(result, 'text-conflict'), [], 'reemplazar un texto de fábrica no es un problema');
+    const report = formatReport(result, { lang: 'es', width: 300 });
+    assert.match(report, /agrega esto a las opciones de @elberpg\/ex-native-setup/);
+    assert.match(report, /Cámara +«Para tu foto»\n +de permissionTexts, en lugar de «Allow .*» \(cam-a y cam-b\)\n +en: «For your photo»/);
+  });
+
+  test('avisa si dos librerías ponen textos distintos y dice cuál queda', async () => {
+    const libraries = { 'cam-a': CAMERA, 'cam-b': CAMERA };
+    const both = [['cam-a', { NSCameraUsageDescription: 'Para A' }], ['cam-b', { NSCameraUsageDescription: 'Para B' }]];
+    const result = await scanProject(createApp('conflict', { expo: { plugins: both }, libraries }));
+    const [issue] = issues(result, 'text-conflict');
+    const [{ text }] = find(result, 'camera').iosTexts;
+    assert.equal(issue.text, text);
+    assert.deepEqual([text, issue.replaced[0].text].sort(), ['Para A', 'Para B']);
+    assert.notDeepEqual(issue.from, issue.replaced[0].from);
+    assert.equal(suggestOptions(result).permissionTexts.camera, text);
+    assert.match(formatReport(result, { lang: 'es' }), /"@elberpg\/ex-native-setup",/);
+
+    const chosen = [[SELF, { permissionTexts: { camera: 'Uno' } }], ...both];
+    const fixed = await scanProject(createApp('conflict-fixed', { expo: { plugins: chosen }, libraries }));
+    assert.equal(find(fixed, 'camera').iosTexts[0].text, 'Uno');
+    assert.deepEqual(issues(fixed, 'text-conflict'), []);
+  });
+
+  test('avisa si el texto también está en app.json', async () => {
+    const root = createApp('conflict-app', {
+      expo: {
+        ios: { infoPlist: { NSCameraUsageDescription: 'El viejo' } },
+        plugins: [[SELF, { permissionTexts: { camera: 'El nuevo' } }]],
+      },
+    });
+    const [issue] = issues(await scanProject(root), 'text-conflict');
+    assert.equal(issue.text, 'El nuevo');
+    assert.match(formatReport(await scanProject(root), { lang: 'es', width: 300 }), /Borra el de app\.json/);
+    assert.deepEqual(issue.replaced, [{ text: 'El viejo', from: ['app.json'] }]);
+  });
+
+  test('avisa si un plugin está repetido, y usa el primero como Expo', async () => {
+    const plugins = [['cam-a', { NSCameraUsageDescription: 'Primero' }], ['cam-a', { NSCameraUsageDescription: 'Segundo' }]];
+    const root = createApp('duplicate', { expo: { plugins }, libraries: { 'cam-a': CAMERA } });
+    writeIn(root, 'node_modules/cam-a/app.plugin.js', `
+      const { IOSConfig, createRunOncePlugin } = require('expo/config-plugins');
+      module.exports = createRunOncePlugin(
+        (config, options) => IOSConfig.Permissions.createPermissionsPlugin(require('./effects.json').ios)(config, options || {}), 'cam-a', '1.0.0');`);
+    const result = await scanProject(root);
+    assert.deepEqual(issues(result, 'duplicate-plugin').map(({ library, count }) => [library, count]), [['cam-a', 2]]);
+    assert.equal(find(result, 'camera').iosTexts[0].text, 'Primero');
+    assert.deepEqual(find(result, 'camera').iosTexts[0].from, ['cam-a']);
+  });
+
+  test('avisa si un permiso se pide y se quita a la vez', async () => {
+    const root = createApp('contradiction', {
+      expo: { android: { permissions: ['CAMERA'] }, plugins: [[SELF, { removePermissions: ['camera'] }]] },
+    });
+    const result = await scanProject(root);
+    assert.deepEqual(issues(result, 'declared-and-removed')[0].permissions, ['android.permission.CAMERA']);
+    assert.deepEqual(find(result, 'camera').android, []);
   });
 
   test('una carpeta android/ ya generada no esconde quién agrega qué', async () => {

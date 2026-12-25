@@ -32,10 +32,16 @@ npx @elberpg/ex-native-setup
 Solo lee, no cambia ningún archivo. Revisa tu `app.json`, el config plugin de cada librería (los ejecuta en memoria para ver qué agregan) y el código nativo de `node_modules`. Te dice:
 
 - **Qué librerías agregan cada permiso.** Es común que varias agreguen el mismo: el micrófono llega por `expo-audio`, `expo-camera` y `expo-image-picker`, aunque nunca grabes.
+- **Qué texto verá la gente en iPhone.** El texto final de cada permiso, quién lo puso, a cuáles reemplaza y sus traducciones de `locales`.
+- **Lo que se empalma.** Dos librerías con textos distintos para el mismo permiso, un plugin repetido en `app.json`, o un permiso que se pide y se quita a la vez.
 - **Textos de iPhone que faltan.** iOS cierra la app al pedir un permiso sin texto.
 - **Librerías que tu código no importa** y aun así agregan permisos.
 - **Audio en segundo plano** que no pediste, o que quedó solo en una plataforma.
 - **Formularios de Google Play** que piden algunos permisos.
+
+Aquí `expo-camera` y `expo-image-picker` traen textos distintos para la cámara. Solo uno llega al iPhone:
+
+![Los textos finales y un empalme entre dos librerías](./screenshots/texts-es.png)
 
 Te explica cada punto y te da opciones para empezar:
 

@@ -76,23 +76,53 @@ export async function readFinalConfig(projectRoot: string): Promise<NativeConfig
 }
 
 /** The app config as it is written, before any plugin runs. */
-export function readOwnConfig(projectRoot: string): { plugins: PluginItem[]; permissions: string[] } {
+export function readOwnConfig(projectRoot: string): {
+  plugins: PluginItem[];
+  permissions: string[];
+  infoPlist: Record<string, unknown>;
+  /** Texts of `locales` by language, which replace the ones in Info.plist. */
+  translations: Record<string, Record<string, unknown>>;
+} {
   const { getConfig } = require(resolveFromApp(projectRoot, 'expo/config')) as ExpoConfigModule;
   // Con skipPlugins Expo quita la lista de plugins, y sin él los plugins ya
   // agregaron sus permisos: hacen falta las dos lecturas.
   const { exp } = getConfig(projectRoot, { skipSDKVersionRequirement: true });
   const { exp: written } = getConfig(projectRoot, { skipPlugins: true, skipSDKVersionRequirement: true });
-  return { plugins: exp.plugins ?? [], permissions: written.android?.permissions ?? [] };
+  return {
+    plugins: exp.plugins ?? [],
+    permissions: written.android?.permissions ?? [],
+    infoPlist: written.ios?.infoPlist ?? {},
+    translations: readTranslations(projectRoot, written.locales ?? {}),
+  };
 }
+
+function readTranslations(projectRoot: string, locales: Record<string, unknown>): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [language, value] of Object.entries(locales)) {
+    try {
+      const content = typeof value === 'string'
+        ? JSON.parse(fs.readFileSync(path.join(projectRoot, value), 'utf8'))
+        : value;
+      result[language] = { ...content, ...content.ios };
+    } catch {
+      // Expo ya avisa en el prebuild cuando no puede leer un archivo de idioma.
+    }
+  }
+  return result;
+}
+
+/** Plugins written as functions in `app.config.js` have no name. */
+export const INLINE_PLUGIN = 'app.config';
 
 export function pluginName(item: PluginItem): string {
   const name = Array.isArray(item) ? item[0] : item;
-  return typeof name === 'string' ? name : 'app.config';
+  return typeof name === 'string' ? name : INLINE_PLUGIN;
 }
 
 export interface PluginEffect {
   permissions: string[];
-  infoPlist: string[];
+  /** Info.plist texts, by key. */
+  texts: Record<string, string>;
   backgroundAudio: boolean;
 }
 
@@ -138,13 +168,26 @@ export async function readPluginEffects(
     const failed: string[] = [];
     for (const item of items) {
       const name = pluginName(item);
+      // Si un plugin está repetido, Expo solo aplica el primero.
+      if (effects.has(name) && name !== INLINE_PLUGIN) continue;
       try {
         const { permissions, infoPlist } = await run(item);
+        const previous = effects.get(name);
         const modes = infoPlist.UIBackgroundModes;
         effects.set(name, {
-          permissions: permissions.filter(permission => !base.permissions.includes(permission)),
-          infoPlist: Object.keys(infoPlist).filter(key => !(key in base.infoPlist)),
-          backgroundAudio: Array.isArray(modes) && modes.includes('audio'),
+          permissions: [
+            ...(previous?.permissions ?? []),
+            ...permissions.filter(permission => !base.permissions.includes(permission)),
+          ],
+          texts: {
+            ...previous?.texts,
+            ...Object.fromEntries(
+              Object.entries(infoPlist).filter(
+                (entry): entry is [string, string] => typeof entry[1] === 'string' && !(entry[0] in base.infoPlist),
+              ),
+            ),
+          },
+          backgroundAudio: previous?.backgroundAudio || (Array.isArray(modes) && modes.includes('audio')),
         });
       } catch {
         failed.push(name);

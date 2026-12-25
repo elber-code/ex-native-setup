@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { styleText } from 'node:util';
 import { CATALOG, shortName } from './catalog';
-import { TEXT, describeIssue, detectLang, sourceLabel, type Lang } from './messages';
-import { scanProject, suggestOptions, type Issue, type PermissionReport, type ScanResult } from './scan/scan';
+import { TEXT, describeIssue, detectLang, list, quote, sourceLabel, type Lang } from './messages';
+import { isDefaultText, scanProject, suggestOptions, type Issue, type PermissionReport, type ScanResult } from './scan/scan';
 
 type Style = Parameters<typeof styleText>[0];
 type Cell = [text: string, style?: Style];
@@ -26,10 +26,42 @@ function toRow(report: PermissionReport, lang: Lang): Cell[] {
   const android: Cell = report.android.length > 0
     ? [text.yes]
     : report.removed.length > 0 ? [text.removed, 'green'] : [text.no, 'dim'];
-  const ios: Cell = report.iosText === undefined
+  const ios: Cell = report.iosTexts.length === 0
     ? [text.no, 'dim']
-    : /^Allow \$\(PRODUCT_NAME\)/.test(report.iosText) ? [text.textDefault, 'yellow'] : [text.textOwn, 'green'];
+    : report.iosTexts.some(item => isDefaultText(item.text)) ? [text.textDefault, 'yellow'] : [text.textOwn, 'green'];
   return [[CATALOG[report.name].label[lang], 'bold'], android, ios, [report.sources.map(name => sourceLabel(name, lang)).join(', ') || 'app.json', 'dim']];
+}
+
+/** The final text of every permission, who wrote it and which ones it replaces. */
+function textLines(result: ScanResult, lang: Lang, color: boolean, width: number): string[] {
+  const text = TEXT[lang];
+  const reports = result.permissions.filter(report => report.iosTexts.length > 0);
+  if (reports.length === 0) return [];
+  const column = Math.max(...reports.map(report => CATALOG[report.name].label[lang].length));
+  const indent = ' '.repeat(column + 4);
+  const who = (names: string[]) => list(names.map(name => sourceLabel(name, lang)), lang);
+  // Se corta en líneas antes de pintar, para que el color no cuente en el ancho.
+  const block = (value: string, style?: Style) =>
+    wrap(value, width - column - 4, '').split('\n').map(line => paint(style, line, color)).join(`\n${indent}`);
+
+  const lines = ['', `  ${paint('bold', text.texts, color)}`];
+  for (const report of reports) {
+    const label = CATALOG[report.name].label[lang];
+    report.iosTexts.forEach((item, index) => {
+      const head = index === 0 ? `  ${paint('bold', label, color)}${' '.repeat(column - label.length)}  ` : indent;
+      lines.push(head + block(quote(item.text, lang), isDefaultText(item.text) ? 'yellow' : undefined));
+      const origin = [
+        ...(report.iosTexts.length > 1 ? [item.keys.join(', ')] : []),
+        ...(item.from.length > 0 ? [`${text.from} ${who(item.from)}`] : []),
+        ...item.replaced.map(other => `${text.insteadOf} ${quote(other.text, lang)} (${who(other.from)})`),
+      ];
+      if (origin.length > 0) lines.push(indent + block(origin.join(', '), 'dim'));
+      for (const [language, value] of Object.entries(item.translations)) {
+        lines.push(indent + block(`${language}: ${quote(value, lang)}`));
+      }
+    });
+  }
+  return lines;
 }
 
 export function formatReport(result: ScanResult, options: { lang?: Lang; color?: boolean; width?: number } = {}): string {
@@ -57,6 +89,8 @@ export function formatReport(result: ScanResult, options: { lang?: Lang; color?:
     lines.push(`  ${text.other}: ${paint('dim', wrap(result.other.map(shortName).join(', '), width - 4, '    '), color)}`);
   }
 
+  lines.push(...textLines(result, lang, color, width));
+
   const section = (title: string, level: Issue['level'], mark: string, style: Style) => {
     const issues = result.issues.filter(issue => issue.level === level);
     if (issues.length === 0) return;
@@ -71,8 +105,8 @@ export function formatReport(result: ScanResult, options: { lang?: Lang; color?:
 
   const suggestion = suggestOptions(result);
   if (Object.keys(suggestion).length > 0) {
-    lines.push('', `  ${text.start}`, '');
-    const json = JSON.stringify(['@elberpg/ex-native-setup', suggestion], null, 2);
+    lines.push('', `  ${wrap(result.configured ? text.startConfigured : text.start, width - 2, '  ')}`, '');
+    const json = JSON.stringify(result.configured ? suggestion : ['@elberpg/ex-native-setup', suggestion], null, 2);
     lines.push(...json.split('\n').map(line => paint('cyan', `    ${line}`, color)));
   }
 

@@ -32,10 +32,16 @@ npx @elberpg/ex-native-setup
 It only reads; it does not change any file. It looks at your `app.json`, at the config plugin of every library (it runs each one in memory to see what it adds) and at the native code in `node_modules`. It tells you:
 
 - **Which libraries add each permission.** Often several add the same one: the microphone comes from `expo-audio`, `expo-camera` and `expo-image-picker`, even if you never record.
+- **Which text people will see on iPhone.** The final text of every permission, who wrote it, which ones it replaces and its translations in `locales`.
+- **What overlaps.** Two libraries with different texts for the same permission, a plugin listed twice in `app.json`, or a permission that is both requested and removed.
 - **Missing iOS texts.** iOS closes the app when it asks for a permission without one.
 - **Libraries your code does not import** that still add permissions.
 - **Background audio** you did not ask for, or set on one platform only.
 - **Google Play forms** some permissions need.
+
+Here `expo-camera` and `expo-image-picker` bring different texts for the camera. Only one reaches the iPhone:
+
+![The final texts and an overlap between two libraries](./screenshots/texts.png)
 
 It explains each one and gives you options to start from:
 

@@ -18,7 +18,7 @@ describe('opciones aplicadas', { concurrency: 4 }, () => {
       assert.deepEqual(find(result, 'microphone').android, []);
       assert.ok(find(result, 'microphone').removed.includes('android.permission.RECORD_AUDIO'));
       assert.deepEqual(find(result, 'overlay').android, []);
-      assert.equal(find(result, 'camera').iosText, 'Para tu foto');
+      assert.equal(find(result, 'camera').iosTexts[0].text, 'Para tu foto');
       assert.deepEqual(issues(result, 'text-not-applied'), []);
     });
   }

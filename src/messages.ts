@@ -1,5 +1,5 @@
 import { CATALOG, shortName } from './catalog';
-import type { Issue } from './scan/scan';
+import { SELF, type Issue } from './scan/scan';
 
 export type Lang = 'en' | 'es';
 
@@ -10,10 +10,15 @@ export function detectLang(): Lang {
 
 /** Names of the libraries stay as they are; only Expo's template is translated. */
 export function sourceLabel(name: string, lang: Lang): string {
+  if (name === SELF) return 'permissionTexts';
   return lang === 'es' && name === 'Expo template' ? 'plantilla de Expo' : name;
 }
 
-function list(items: string[], lang: Lang): string {
+export function quote(text: string, lang: Lang): string {
+  return lang === 'es' ? `«${text}»` : `"${text}"`;
+}
+
+export function list(items: string[], lang: Lang): string {
   return new Intl.ListFormat(lang, { type: 'conjunction' }).format(items);
 }
 
@@ -26,6 +31,9 @@ export const TEXT = {
     removed: 'removed',
     textOwn: 'your text',
     textDefault: 'default text',
+    texts: 'Texts on iPhone',
+    from: 'from',
+    insteadOf: 'instead of',
     other: 'Other Android permissions',
     backgroundAudio: 'Background audio',
     audioCapture: 'Audio capture blocked',
@@ -36,6 +44,7 @@ export const TEXT = {
     notes: 'Good to know',
     clean: 'Everything is in order.',
     start: 'A place to start, in app.json (adjust it to what your app does):',
+    startConfigured: 'A place to start: add this to the options of @elberpg/ex-native-setup (adjust it to what your app does):',
     summary: (errors: number, warnings: number) =>
       `${errors} ${errors === 1 ? 'problem' : 'problems'}, ${warnings} to review`,
     unread: (names: string[]) => `Could not run the plugin of ${list(names, 'en')}, so what it adds may be missing here.`,
@@ -52,6 +61,9 @@ export const TEXT = {
     removed: 'quitado',
     textOwn: 'tu texto',
     textDefault: 'texto genérico',
+    texts: 'Textos en iPhone',
+    from: 'de',
+    insteadOf: 'en lugar de',
     other: 'Otros permisos de Android',
     backgroundAudio: 'Audio en segundo plano',
     audioCapture: 'Captura de audio bloqueada',
@@ -62,6 +74,7 @@ export const TEXT = {
     notes: 'Para tener en cuenta',
     clean: 'Todo está en orden.',
     start: 'Por dónde empezar, en app.json (ajústalo a lo que hace tu app):',
+    startConfigured: 'Por dónde empezar: agrega esto a las opciones de @elberpg/ex-native-setup (ajústalo a lo que hace tu app):',
     summary: (errors: number, warnings: number) =>
       `${errors} ${errors === 1 ? 'problema' : 'problemas'}, ${warnings} por revisar`,
     unread: (names: string[]) => `No se pudo ejecutar el plugin de ${list(names, 'es')}; puede faltar aquí lo que agrega.`,
@@ -93,6 +106,27 @@ export function describeIssue(issue: Issue, lang: Lang): string {
       return es
         ? `${label}: otro plugin cambió tu texto${issue.current ? ` por «${issue.current}»` : ''}. Quita ese texto del otro plugin o pon @elberpg/ex-native-setup primero en "plugins".`
         : `${label}: another plugin replaced your text${issue.current ? ` with "${issue.current}"` : ''}. Remove it from that plugin, or put @elberpg/ex-native-setup first in "plugins".`;
+    case 'text-conflict': {
+      const who = (names: string[]) => list(names.map(name => sourceLabel(name, lang)), lang);
+      const lost = list(issue.replaced.map(item => `${quote(item.text, lang)} (${who(item.from)})`), lang);
+      const kept = `${quote(issue.text, lang)}${issue.from.length > 0 ? ` (${who(issue.from)})` : ''}`;
+      const fix = issue.from.includes(SELF)
+        ? es ? 'Borra el de app.json.' : 'Delete the one in app.json.'
+        : es ? `Elige uno en permissionTexts.${issue.permission}.` : `Choose one in permissionTexts.${issue.permission}.`;
+      return es
+        ? `${label}: hay textos distintos. iPhone muestra ${kept} y no se usa ${lost}. ${fix}`
+        : `${label}: there are different texts. iPhone shows ${kept} and ${lost} is not used. ${fix}`;
+    }
+    case 'duplicate-plugin':
+      return es
+        ? `${issue.library} está ${issue.count} veces en "plugins". Normalmente Expo solo aplica la primera, y las opciones de las demás se pierden. Deja una.`
+        : `${issue.library} is ${issue.count} times in "plugins". Expo normally applies only the first one, and the options of the others are lost. Keep one.`;
+    case 'declared-and-removed': {
+      const names = issue.permissions.map(shortName).join(', ');
+      return es
+        ? `${names}: está en android.permissions y también se quita, así que la app no lo tendrá. Deja solo una de las dos cosas.`
+        : `${names}: listed in android.permissions and removed too, so the app will not have it. Keep only one of the two.`;
+    }
     case 'review': {
       const { use } = CATALOG[issue.permission];
       const keep = issue.hasText

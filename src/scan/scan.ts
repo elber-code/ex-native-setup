@@ -8,12 +8,26 @@ import {
   isPlayForm,
   type PermissionName,
 } from '../catalog';
-import { pluginName, readFinalConfig, readOwnConfig, readPluginEffects } from './expo';
+import { INLINE_PLUGIN, pluginName, readFinalConfig, readOwnConfig, readPluginEffects } from './expo';
 import { androidPermissionsOf, findImported, iosPermissionsOf } from './nativeCode';
 import { findNativePackages } from './packages';
 
-const SELF = '@elberpg/ex-native-setup';
+export const SELF = '@elberpg/ex-native-setup';
 const MEDIA_PLAYBACK = androidName('FOREGROUND_SERVICE_MEDIA_PLAYBACK');
+
+/** A text iOS shows, and where it comes from. */
+export interface IosText {
+  /** Info.plist keys with this text. */
+  keys: string[];
+  /** The text the app ends up with. */
+  text: string;
+  /** Who wrote it: libraries, `app.json` or this plugin. */
+  from: string[];
+  /** Texts others wanted for the same permission, which are not used. */
+  replaced: { text: string; from: string[] }[];
+  /** Texts of `locales`, by language. They replace `text` in that language. */
+  translations: Record<string, string>;
+}
 
 export interface PermissionReport {
   name: PermissionName;
@@ -21,8 +35,8 @@ export interface PermissionReport {
   android: string[];
   /** Android permissions of this group the app removes. */
   removed: string[];
-  /** Text iOS shows, if the app has one. */
-  iosText?: string;
+  /** Texts iOS shows. Usually one; empty if the app has none. */
+  iosTexts: IosText[];
   /** Libraries (or `app.json`, `Expo template`) that add it. */
   sources: string[];
 }
@@ -30,6 +44,9 @@ export interface PermissionReport {
 export type Issue =
   | { type: 'ios-text-missing'; level: 'error'; permission: PermissionName; libraries: string[]; missingPlugins: string[] }
   | { type: 'text-not-applied'; level: 'error'; permission: PermissionName; current?: string }
+  | { type: 'text-conflict'; level: 'warning'; permission: PermissionName; text: string; from: string[]; replaced: IosText['replaced'] }
+  | { type: 'duplicate-plugin'; level: 'warning'; library: string; count: number }
+  | { type: 'declared-and-removed'; level: 'warning'; permissions: string[] }
   | { type: 'review'; level: 'warning'; permission: PermissionName; libraries: string[]; removable: boolean; hasText: boolean }
   | { type: 'unused-library'; level: 'warning'; library: string; permissions: PermissionName[] }
   | { type: 'background-audio'; level: 'warning'; libraries: string[] }
@@ -38,6 +55,8 @@ export type Issue =
 
 export interface ScanResult {
   projectRoot: string;
+  /** The app already lists this plugin. */
+  configured: boolean;
   permissions: PermissionReport[];
   /** Other Android permissions, such as INTERNET. */
   other: string[];
@@ -51,7 +70,7 @@ export interface ScanResult {
 }
 
 /** The text Expo libraries bring, the same for every app. */
-function isDefaultText(text: string): boolean {
+export function isDefaultText(text: string): boolean {
   return /^Allow \$\(PRODUCT_NAME\)/.test(text);
 }
 
@@ -73,15 +92,19 @@ export async function scanProject(root: string): Promise<ScanResult> {
 
   // --- Quién agrega cada permiso ---
   const androidSources = new Map<string, Set<string>>();
-  const iosSources = new Map<string, Set<string>>();
+  const iosTexts = new Map<string, { text: string; source: string }[]>();
   const add = (map: Map<string, Set<string>>, key: string, source: string) =>
     map.set(key, (map.get(key) ?? new Set()).add(source));
+  const addText = (key: string, text: unknown, source: string) => {
+    if (typeof text === 'string') iosTexts.set(key, [...(iosTexts.get(key) ?? []), { text, source }]);
+  };
 
   for (const permission of own.permissions) add(androidSources, androidName(permission), 'app.json');
+  for (const [key, text] of Object.entries(own.infoPlist)) addText(key, text, 'app.json');
   for (const permission of active.template) add(androidSources, permission, 'Expo template');
   for (const [name, effect] of active.effects) {
     for (const permission of effect.permissions) add(androidSources, permission, name);
-    for (const key of effect.infoPlist) add(iosSources, key, name);
+    for (const [key, text] of Object.entries(effect.texts)) addText(key, text, name);
   }
   for (const item of packages) {
     for (const permission of androidPermissionsOf(item.dir)) add(androidSources, permission, item.name);
@@ -90,9 +113,33 @@ export async function scanProject(root: string): Promise<ScanResult> {
   // --- Lo que la app termina teniendo ---
   const removed = new Set(final.removed);
   const inApp = new Set([...final.permissions, ...androidSources.keys()].filter(permission => !removed.has(permission)));
-  const textOf = (name: PermissionName): string | undefined => {
-    const texts = CATALOG[name].ios.map(key => final.infoPlist[key]);
-    return texts.find((text): text is string => typeof text === 'string' && text.trim() !== '');
+  const nativeFolders = ['android', 'ios'].filter(folder => fs.existsSync(path.join(projectRoot, folder)));
+  const textsOf = (name: PermissionName): IosText[] => {
+    const result: IosText[] = [];
+    for (const key of CATALOG[name].ios) {
+      const text = final.infoPlist[key];
+      if (typeof text !== 'string' || text.trim() === '') continue;
+      const from: string[] = [];
+      const replaced: IosText['replaced'] = [];
+      for (const wanted of iosTexts.get(key) ?? []) {
+        const same = replaced.find(item => item.text === wanted.text);
+        if (wanted.text === text) from.push(wanted.source);
+        else if (same) same.from.push(wanted.source);
+        else replaced.push({ text: wanted.text, from: [wanted.source] });
+      }
+      // Nadie lo pone ahora: quedó escrito en la carpeta nativa.
+      if (from.length === 0 && nativeFolders.includes('ios')) from.push('ios/');
+      const translations = Object.fromEntries(
+        Object.entries(own.translations).flatMap(([language, texts]) =>
+          typeof texts[key] === 'string' ? [[language, texts[key]]] : [],
+        ),
+      );
+      const entry = { text, from, replaced, translations };
+      const twin = result.find(({ keys, ...rest }) => JSON.stringify(rest) === JSON.stringify(entry));
+      if (twin) twin.keys.push(key);
+      else result.push({ keys: [key], ...entry });
+    }
+    return result;
   };
 
   const permissions: PermissionReport[] = [];
@@ -101,16 +148,15 @@ export async function scanProject(root: string): Promise<ScanResult> {
     const full = android.map(androidName);
     const sources = new Set<string>();
     for (const permission of full) androidSources.get(permission)?.forEach(source => sources.add(source));
-    for (const key of ios) iosSources.get(key)?.forEach(source => sources.add(source));
+    for (const key of ios) iosTexts.get(key)?.forEach(({ source }) => sources.add(source));
     const report: PermissionReport = {
       name,
       android: full.filter(permission => inApp.has(permission)),
       removed: full.filter(permission => removed.has(permission)),
+      iosTexts: textsOf(name),
       sources: [...sources].filter(source => source !== SELF),
     };
-    const iosText = textOf(name);
-    if (iosText !== undefined) report.iosText = iosText;
-    if (report.android.length || report.removed.length || iosText !== undefined) permissions.push(report);
+    if (report.android.length || report.removed.length || report.iosTexts.length) permissions.push(report);
   }
 
   const issues: Issue[] = [];
@@ -123,9 +169,9 @@ export async function scanProject(root: string): Promise<ScanResult> {
 
   // --- Textos de iPhone que faltan ---
   for (const name of PERMISSION_NAMES) {
-    if (CATALOG[name].ios.length === 0 || textOf(name) !== undefined) continue;
+    if (CATALOG[name].ios.length === 0 || textsOf(name).length > 0) continue;
     const missingPlugins = [...inactive.effects]
-      .filter(([, effect]) => CATALOG[name].ios.some(key => effect.infoPlist.includes(key)))
+      .filter(([, effect]) => CATALOG[name].ios.some(key => key in effect.texts))
       .map(([library]) => library);
     const fromCode = packages
       .filter(item => !item.hasPlugin && iosPermissionsOf(item.dir).includes(name))
@@ -149,13 +195,33 @@ export async function scanProject(root: string): Promise<ScanResult> {
     }
   }
 
-  // --- Permisos delicados que nadie ha confirmado ---
+  // --- Cosas que se enciman ---
+  for (const report of permissions) {
+    for (const { text, from, replaced } of report.iosTexts) {
+      // Perder un texto de fábrica no importa; perder uno escrito para la app, sí.
+      // Si el que queda es de permissionTexts, ya se eligió: solo avisa del que sobra en app.json.
+      const lost = replaced
+        .map(item => ({ ...item, from: item.from.filter(source => (from.includes(SELF) ? source === 'app.json' : source !== SELF)) }))
+        .filter(item => item.from.length > 0 && !isDefaultText(item.text));
+      if (lost.length > 0) {
+        issues.push({ type: 'text-conflict', level: 'warning', permission: report.name, text, from, replaced: lost });
+      }
+    }
+  }
+  for (const library of listed) {
+    const count = own.plugins.filter(plugin => pluginName(plugin) === library).length;
+    if (count > 1 && library !== INLINE_PLUGIN) issues.push({ type: 'duplicate-plugin', level: 'warning', library, count });
+  }
   const declared = new Set(own.permissions.map(androidName));
+  const contradictory = [...declared].filter(permission => removed.has(permission));
+  if (contradictory.length > 0) issues.push({ type: 'declared-and-removed', level: 'warning', permissions: contradictory });
+
+  // --- Permisos delicados que nadie ha confirmado ---
   for (const report of permissions) {
     if (!CATALOG[report.name].sensitive) continue;
     const isRemoved = report.removed.length > 0 && report.android.length === 0;
     const isDeclared = report.android.some(permission => declared.has(permission));
-    const hasOwnText = report.iosText !== undefined && !isDefaultText(report.iosText);
+    const hasOwnText = report.iosTexts.length > 0 && !report.iosTexts.some(item => isDefaultText(item.text));
     if (isRemoved || isDeclared || hasOwnText) continue;
     if (report.sources.length === 0) continue;
     issues.push({
@@ -175,7 +241,7 @@ export async function scanProject(root: string): Promise<ScanResult> {
     if (imported.has(item.name)) continue;
     const added = permissions
       .filter(report => CATALOG[report.name].sensitive && report.sources.includes(item.name))
-      .filter(report => report.android.length > 0 || report.iosText !== undefined)
+      .filter(report => report.android.length > 0 || report.iosTexts.length > 0)
       .map(report => report.name);
     if (added.length > 0) issues.push({ type: 'unused-library', level: 'warning', library: item.name, permissions: added });
   }
@@ -200,13 +266,14 @@ export async function scanProject(root: string): Promise<ScanResult> {
 
   return {
     projectRoot,
+    configured: listed.has(SELF),
     permissions,
     other: [...inApp].filter(permission => !catalogNameOf(permission)).sort(),
     backgroundAudio,
     audioCaptureBlocked: final.application['android:allowAudioPlaybackCapture'] === 'false',
     issues,
     unread: active.failed.filter(name => name !== SELF),
-    nativeFolders: ['android', 'ios'].filter(folder => fs.existsSync(path.join(projectRoot, folder))),
+    nativeFolders,
   };
 }
 
@@ -225,6 +292,8 @@ export function suggestOptions(result: ScanResult): {
       else if (issue.hasText && !nobodyUsesIt) texts[issue.permission] = '…';
     } else if (issue.type === 'ios-text-missing') {
       texts[issue.permission] = '…';
+    } else if (issue.type === 'text-conflict' && !issue.from.includes(SELF)) {
+      texts[issue.permission] = issue.text;
     }
   }
   return {
